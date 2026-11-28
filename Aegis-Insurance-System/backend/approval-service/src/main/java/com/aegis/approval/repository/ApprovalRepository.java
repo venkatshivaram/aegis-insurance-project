@@ -5,6 +5,8 @@ import com.aegis.approval.enums.ApprovalPriority;
 import com.aegis.approval.enums.ApprovalStatus;
 import com.aegis.approval.enums.ApprovalType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -12,6 +14,20 @@ import java.util.Optional;
 
 @Repository
 public interface ApprovalRepository extends JpaRepository<Approval, Long> {
+
+    @Query("""
+            SELECT a FROM Approval a
+            WHERE (:status IS NULL OR a.status = :status)
+            ORDER BY CASE a.priority
+                WHEN com.aegis.approval.enums.ApprovalPriority.URGENT THEN 4
+                WHEN com.aegis.approval.enums.ApprovalPriority.HIGH THEN 3
+                WHEN com.aegis.approval.enums.ApprovalPriority.NORMAL THEN 2
+                ELSE 1
+            END DESC,
+            a.dueDate ASC NULLS LAST,
+            a.createdAt ASC NULLS LAST
+            """)
+    List<Approval> findPrioritizedQueue(@Param("status") ApprovalStatus status);
 
     Optional<Approval> findByApprovalNumber(String approvalNumber);
 

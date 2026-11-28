@@ -1,5 +1,7 @@
+
 package com.aegis.approval.service;
 
+import com.aegis.approval.client.ClaimClient;
 import com.aegis.approval.dto.*;
 import com.aegis.approval.entity.Approval;
 import com.aegis.approval.enums.ApprovalPriority;
@@ -7,9 +9,11 @@ import com.aegis.approval.enums.ApprovalStatus;
 import com.aegis.approval.enums.ApprovalType;
 import com.aegis.approval.exception.ApprovalNotFoundException;
 import com.aegis.approval.repository.ApprovalRepository;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -29,6 +33,9 @@ public class ApprovalServiceTest {
     @Mock
     private ApprovalRepository approvalRepository;
 
+    @Mock
+    private ClaimClient claimClient;
+
     @InjectMocks
     private ApprovalService approvalService;
 
@@ -37,6 +44,7 @@ public class ApprovalServiceTest {
 
     @BeforeEach
     void setUp() {
+
         sampleApproval = Approval.builder()
                 .id(1L)
                 .approvalNumber("APR-202609-99999")
@@ -67,22 +75,31 @@ public class ApprovalServiceTest {
 
     @Test
     void createApproval_Success() {
-        when(approvalRepository.existsByApprovalNumber(any())).thenReturn(false);
-        when(approvalRepository.save(any(Approval.class))).thenReturn(sampleApproval);
 
-        ApprovalResponse response = approvalService.createApproval(sampleRequest);
+        when(approvalRepository.existsByApprovalNumber(any()))
+                .thenReturn(false);
+
+        when(approvalRepository.save(any(Approval.class)))
+                .thenReturn(sampleApproval);
+
+        ApprovalResponse response =
+                approvalService.createApproval(sampleRequest);
 
         assertNotNull(response);
         assertEquals(ApprovalStatus.PENDING, response.getStatus());
         assertEquals("APR-202609-99999", response.getApprovalNumber());
+
         verify(approvalRepository).save(any(Approval.class));
     }
 
     @Test
     void getApprovalById_Success() {
-        when(approvalRepository.findById(1L)).thenReturn(Optional.of(sampleApproval));
 
-        ApprovalResponse response = approvalService.getApprovalById(1L);
+        when(approvalRepository.findById(1L))
+                .thenReturn(Optional.of(sampleApproval));
+
+        ApprovalResponse response =
+                approvalService.getApprovalById(1L);
 
         assertNotNull(response);
         assertEquals(1L, response.getId());
@@ -90,35 +107,130 @@ public class ApprovalServiceTest {
 
     @Test
     void getApprovalById_NotFound() {
-        when(approvalRepository.findById(99L)).thenReturn(Optional.empty());
 
-        assertThrows(ApprovalNotFoundException.class, () -> approvalService.getApprovalById(99L));
+        when(approvalRepository.findById(99L))
+                .thenReturn(Optional.empty());
+
+        assertThrows(
+                ApprovalNotFoundException.class,
+                () -> approvalService.getApprovalById(99L)
+        );
     }
 
     @Test
     void makeDecision_ApproveSuccess() {
-        when(approvalRepository.findById(1L)).thenReturn(Optional.of(sampleApproval));
-        when(approvalRepository.save(any(Approval.class))).thenReturn(sampleApproval);
 
-        ApprovalDecisionRequest decisionReq = new ApprovalDecisionRequest();
+        when(approvalRepository.findById(1L))
+                .thenReturn(Optional.of(sampleApproval));
+
+        when(approvalRepository.save(any(Approval.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        ApprovalDecisionRequest decisionReq =
+                new ApprovalDecisionRequest();
+
         decisionReq.setStatus(ApprovalStatus.APPROVED);
         decisionReq.setApprovedAmount(new BigDecimal("1500.00"));
         decisionReq.setRemarks("Verified and approved.");
 
-        ApprovalResponse response = approvalService.makeDecision(1L, decisionReq);
+        ApprovalResponse response =
+                approvalService.makeDecision(
+                        1L,
+                        decisionReq,
+                        "test-admin"
+                );
 
         assertNotNull(response);
+        assertEquals(ApprovalStatus.APPROVED, response.getStatus());
+
         verify(approvalRepository).save(any(Approval.class));
+
+        verify(claimClient).adjudicateClaim(
+                eq(10L),
+                eq("test-admin"),
+                any(ClaimClient.ClaimApprovalRequest.class)
+        );
     }
 
     @Test
     void withdrawApproval_Success() {
-        when(approvalRepository.findById(1L)).thenReturn(Optional.of(sampleApproval));
-        when(approvalRepository.save(any(Approval.class))).thenReturn(sampleApproval);
 
-        ApprovalResponse response = approvalService.withdrawApproval(1L);
+        when(approvalRepository.findById(1L))
+                .thenReturn(Optional.of(sampleApproval));
+
+        when(approvalRepository.save(any(Approval.class)))
+                .thenReturn(sampleApproval);
+
+        ApprovalResponse response =
+                approvalService.withdrawApproval(1L);
 
         assertNotNull(response);
+
         verify(approvalRepository).save(any(Approval.class));
+    }
+
+    @Test
+    void createApproval_UrgentPriority_AutoCalculatesDueDate() {
+
+        sampleRequest.setPriority(ApprovalPriority.URGENT);
+
+        when(approvalRepository.existsByApprovalNumber(any()))
+                .thenReturn(false);
+
+        when(approvalRepository.save(any(Approval.class)))
+                .thenAnswer(invocation -> {
+                    Approval approval = invocation.getArgument(0);
+                    approval.setId(2L);
+                    return approval;
+                });
+
+        ApprovalResponse response =
+                approvalService.createApproval(sampleRequest);
+
+        assertEquals(ApprovalPriority.URGENT, response.getPriority());
+
+        assertEquals(
+                LocalDate.now().plusDays(1),
+                response.getDueDate()
+        );
+    }
+
+    @Test
+    void getPrioritizedApprovals_OrdersByUrgencyRank() {
+
+        Approval low = Approval.builder()
+                .id(1L)
+                .approvalNumber("APR-LOW")
+                .priority(ApprovalPriority.LOW)
+                .status(ApprovalStatus.PENDING)
+                .dueDate(LocalDate.now().plusDays(14))
+                .build();
+
+        Approval urgent = Approval.builder()
+                .id(2L)
+                .approvalNumber("APR-URG")
+                .priority(ApprovalPriority.URGENT)
+                .status(ApprovalStatus.PENDING)
+                .dueDate(LocalDate.now().plusDays(1))
+                .build();
+
+        Approval high = Approval.builder()
+                .id(3L)
+                .approvalNumber("APR-HIGH")
+                .priority(ApprovalPriority.HIGH)
+                .status(ApprovalStatus.PENDING)
+                .dueDate(LocalDate.now().plusDays(3))
+                .build();
+
+        when(approvalRepository.findPrioritizedQueue(ApprovalStatus.PENDING))
+                .thenReturn(List.of(urgent, high, low));
+
+        List<ApprovalResponse> queue =
+                approvalService.getPrioritizedApprovals(ApprovalStatus.PENDING);
+
+        assertEquals(3, queue.size());
+        assertEquals(ApprovalPriority.URGENT, queue.get(0).getPriority());
+        assertEquals(ApprovalPriority.HIGH, queue.get(1).getPriority());
+        assertEquals(ApprovalPriority.LOW, queue.get(2).getPriority());
     }
 }

@@ -1,5 +1,7 @@
+
 package com.aegis.approval.service;
 
+import com.aegis.approval.client.ClaimClient;
 import com.aegis.approval.dto.*;
 import com.aegis.approval.entity.Approval;
 import com.aegis.approval.enums.ApprovalPriority;
@@ -20,21 +22,34 @@ import java.util.stream.Collectors;
 public class ApprovalService {
 
     private final ApprovalRepository approvalRepository;
+    private final ClaimClient claimClient;
 
-    public ApprovalService(ApprovalRepository approvalRepository) {
+    public ApprovalService(
+            ApprovalRepository approvalRepository,
+            ClaimClient claimClient) {
         this.approvalRepository = approvalRepository;
+        this.claimClient = claimClient;
     }
 
-    // ──────────────────────────────────────────
     // CREATE
-    // ──────────────────────────────────────────
 
     public ApprovalResponse createApproval(ApprovalRequest request) {
+
+        ApprovalPriority effectivePriority = request.getPriority() != null
+                ? request.getPriority()
+                : ApprovalPriority.NORMAL;
+
+        LocalDate requestedDate = LocalDate.now();
+
+        LocalDate effectiveDueDate = request.getDueDate() != null
+                ? request.getDueDate()
+                : effectivePriority.calculateDueDate(requestedDate);
+
         Approval approval = Approval.builder()
                 .approvalNumber(generateApprovalNumber())
                 .approvalType(request.getApprovalType())
                 .status(ApprovalStatus.PENDING)
-                .priority(request.getPriority() != null ? request.getPriority() : ApprovalPriority.NORMAL)
+                .priority(effectivePriority)
                 .customerId(request.getCustomerId())
                 .claimId(request.getClaimId())
                 .claimNumber(request.getClaimNumber())
@@ -43,17 +58,16 @@ public class ApprovalService {
                 .requestedAmount(request.getRequestedAmount())
                 .subject(request.getSubject())
                 .description(request.getDescription())
-                .requestedDate(LocalDate.now())
-                .dueDate(request.getDueDate())
+                .requestedDate(requestedDate)
+                .dueDate(effectiveDueDate)
                 .build();
 
         Approval saved = approvalRepository.save(approval);
+
         return toResponse(saved);
     }
 
-    // ──────────────────────────────────────────
     // READ
-    // ──────────────────────────────────────────
 
     @Transactional(readOnly = true)
     public List<ApprovalResponse> getAllApprovals() {
@@ -67,13 +81,16 @@ public class ApprovalService {
     public ApprovalResponse getApprovalById(Long id) {
         Approval approval = approvalRepository.findById(id)
                 .orElseThrow(() -> new ApprovalNotFoundException(id));
+
         return toResponse(approval);
     }
 
     @Transactional(readOnly = true)
     public ApprovalResponse getApprovalByNumber(String approvalNumber) {
         Approval approval = approvalRepository.findByApprovalNumber(approvalNumber)
-                .orElseThrow(() -> new ApprovalNotFoundException("approval number", approvalNumber));
+                .orElseThrow(() ->
+                        new ApprovalNotFoundException("approval number", approvalNumber));
+
         return toResponse(approval);
     }
 
@@ -126,6 +143,14 @@ public class ApprovalService {
     }
 
     @Transactional(readOnly = true)
+    public List<ApprovalResponse> getPrioritizedApprovals(ApprovalStatus status) {
+        return approvalRepository.findPrioritizedQueue(status)
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
     public List<ApprovalResponse> getApprovalsByReviewer(Long reviewerId) {
         return approvalRepository.findByReviewerId(reviewerId)
                 .stream()
@@ -134,74 +159,89 @@ public class ApprovalService {
     }
 
     @Transactional(readOnly = true)
-    public List<ApprovalResponse> getApprovalsByCustomerAndStatus(Long customerId, ApprovalStatus status) {
+    public List<ApprovalResponse> getApprovalsByCustomerAndStatus(
+            Long customerId, ApprovalStatus status) {
+
         return approvalRepository.findByCustomerIdAndStatus(customerId, status)
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
-    // ──────────────────────────────────────────
-    // UPDATE — General
-    // ──────────────────────────────────────────
+    // GENERAL UPDATE
 
     public ApprovalResponse updateApproval(Long id, ApprovalUpdateRequest request) {
+
         Approval approval = approvalRepository.findById(id)
                 .orElseThrow(() -> new ApprovalNotFoundException(id));
 
         if (request.getSubject() != null) {
             approval.setSubject(request.getSubject());
         }
+
         if (request.getDescription() != null) {
             approval.setDescription(request.getDescription());
         }
+
         if (request.getStatus() != null) {
             approval.setStatus(request.getStatus());
         }
+
         if (request.getPriority() != null) {
             approval.setPriority(request.getPriority());
         }
+
         if (request.getRequestedAmount() != null) {
             approval.setRequestedAmount(request.getRequestedAmount());
         }
+
         if (request.getApprovedAmount() != null) {
             approval.setApprovedAmount(request.getApprovedAmount());
         }
+
         if (request.getRemarks() != null) {
             approval.setRemarks(request.getRemarks());
         }
+
         if (request.getRejectionReason() != null) {
             approval.setRejectionReason(request.getRejectionReason());
         }
+
         if (request.getReviewerId() != null) {
             approval.setReviewerId(request.getReviewerId());
         }
+
         if (request.getReviewerName() != null) {
             approval.setReviewerName(request.getReviewerName());
         }
+
         if (request.getDueDate() != null) {
             approval.setDueDate(request.getDueDate());
         }
+
         if (request.getReviewedDate() != null) {
             approval.setReviewedDate(request.getReviewedDate());
         }
 
         Approval updated = approvalRepository.save(approval);
+
         return toResponse(updated);
     }
 
-    // ──────────────────────────────────────────
-    // UPDATE — Decision (Approve / Reject)
-    // ──────────────────────────────────────────
+    // APPROVE / REJECT AND SYNCHRONIZE CLAIM
 
-    public ApprovalResponse makeDecision(Long id, ApprovalDecisionRequest request) {
+    public ApprovalResponse makeDecision(
+            Long id,
+            ApprovalDecisionRequest request,
+            String userLogin) {
+
         Approval approval = approvalRepository.findById(id)
                 .orElseThrow(() -> new ApprovalNotFoundException(id));
 
-        // Guard: cannot re-decide a terminal approval
         if (approval.getStatus() == ApprovalStatus.APPROVED
                 || approval.getStatus() == ApprovalStatus.REJECTED
                 || approval.getStatus() == ApprovalStatus.WITHDRAWN) {
+
             throw new IllegalStateException(
                     "Cannot change decision on an approval that is already "
                             + approval.getStatus().name().toLowerCase());
@@ -212,82 +252,122 @@ public class ApprovalService {
         if (request.getApprovedAmount() != null) {
             approval.setApprovedAmount(request.getApprovedAmount());
         }
+
         if (request.getRemarks() != null) {
             approval.setRemarks(request.getRemarks());
         }
+
         if (request.getRejectionReason() != null) {
             approval.setRejectionReason(request.getRejectionReason());
         }
+
         if (request.getReviewerId() != null) {
             approval.setReviewerId(request.getReviewerId());
         }
+
         if (request.getReviewerName() != null) {
             approval.setReviewerName(request.getReviewerName());
         }
-        // Auto-set reviewed date if not provided
-        LocalDate reviewedOn = request.getReviewedDate() != null ? request.getReviewedDate() : LocalDate.now();
+
+        LocalDate reviewedOn = request.getReviewedDate() != null
+                ? request.getReviewedDate()
+                : LocalDate.now();
+
         approval.setReviewedDate(reviewedOn);
 
         Approval updated = approvalRepository.save(approval);
+
+        // Synchronize the related claim when the decision is final.
+        if (updated.getClaimId() != null
+                && (updated.getStatus() == ApprovalStatus.APPROVED
+                || updated.getStatus() == ApprovalStatus.REJECTED)) {
+
+            String claimStatus = updated.getStatus().name();
+
+            String stage = updated.getStatus() == ApprovalStatus.APPROVED
+                    ? "Settlement Issued"
+                    : "Claim Closed - Rejected";
+
+            ClaimClient.ClaimApprovalRequest claimRequest =
+                    new ClaimClient.ClaimApprovalRequest(
+                            claimStatus,
+                            updated.getApprovedAmount(),
+                            stage,
+                            updated.getRejectionReason(),
+                            reviewedOn
+                    );
+
+            claimClient.adjudicateClaim(
+                    updated.getClaimId(),
+                    userLogin,
+                    claimRequest
+            );
+        }
+
         return toResponse(updated);
     }
 
-    // ──────────────────────────────────────────
-    // UPDATE — Add Remarks
-    // ──────────────────────────────────────────
+    // ADD REMARKS
 
-    public ApprovalResponse addRemarks(Long id, ApprovalRemarksRequest request) {
+    public ApprovalResponse addRemarks(
+            Long id, ApprovalRemarksRequest request) {
+
         Approval approval = approvalRepository.findById(id)
                 .orElseThrow(() -> new ApprovalNotFoundException(id));
 
         approval.setRemarks(request.getRemarks());
+
         if (request.getReviewerId() != null) {
             approval.setReviewerId(request.getReviewerId());
         }
+
         if (request.getReviewerName() != null) {
             approval.setReviewerName(request.getReviewerName());
         }
 
-        // Move to UNDER_REVIEW if still PENDING
         if (approval.getStatus() == ApprovalStatus.PENDING) {
             approval.setStatus(ApprovalStatus.UNDER_REVIEW);
         }
 
         Approval updated = approvalRepository.save(approval);
+
         return toResponse(updated);
     }
 
-    // ──────────────────────────────────────────
     // WITHDRAW / DELETE
-    // ──────────────────────────────────────────
 
     public ApprovalResponse withdrawApproval(Long id) {
+
         Approval approval = approvalRepository.findById(id)
                 .orElseThrow(() -> new ApprovalNotFoundException(id));
 
         if (approval.getStatus() == ApprovalStatus.APPROVED
                 || approval.getStatus() == ApprovalStatus.REJECTED) {
+
             throw new IllegalStateException(
                     "Cannot withdraw an approval that has already been decided");
         }
 
         approval.setStatus(ApprovalStatus.WITHDRAWN);
+
         Approval updated = approvalRepository.save(approval);
+
         return toResponse(updated);
     }
 
     public void deleteApproval(Long id) {
+
         if (!approvalRepository.existsById(id)) {
             throw new ApprovalNotFoundException(id);
         }
+
         approvalRepository.deleteById(id);
     }
 
-    // ──────────────────────────────────────────
     // PRIVATE HELPERS
-    // ──────────────────────────────────────────
 
     private ApprovalResponse toResponse(Approval a) {
+
         return ApprovalResponse.builder()
                 .id(a.getId())
                 .approvalNumber(a.getApprovalNumber())
@@ -316,13 +396,23 @@ public class ApprovalService {
     }
 
     private String generateApprovalNumber() {
-        String yearMonth = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
-        String random = String.format("%05d", (int) (Math.random() * 100000));
+
+        String yearMonth = LocalDate.now()
+                .format(DateTimeFormatter.ofPattern("yyyyMM"));
+
+        String random = String.format(
+                "%05d", (int) (Math.random() * 100000));
+
         String candidate = "APR-" + yearMonth + "-" + random;
+
         while (approvalRepository.existsByApprovalNumber(candidate)) {
-            random = String.format("%05d", (int) (Math.random() * 100000));
+
+            random = String.format(
+                    "%05d", (int) (Math.random() * 100000));
+
             candidate = "APR-" + yearMonth + "-" + random;
         }
+
         return candidate;
     }
 }

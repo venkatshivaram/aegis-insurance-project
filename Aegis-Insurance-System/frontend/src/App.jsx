@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import HomePage from './pages/HomePage';
@@ -20,7 +21,7 @@ export default function App() {
     try {
       localStorage.setItem('aegis_auth_user', JSON.stringify(user));
     } catch {
-      // ignore
+      // Ignore storage errors
     }
   };
 
@@ -29,47 +30,63 @@ export default function App() {
     try {
       localStorage.removeItem('aegis_auth_user');
     } catch {
-      // ignore
+      // Ignore storage errors
     }
   };
 
   return (
     <BrowserRouter>
       <Routes>
-        {/* HOME PAGE */}
         <Route path="/" element={<HomePage />} />
 
-        {/* LOGIN PAGE */}
         <Route
           path="/login"
-          element={<LoginPage onLoginSuccess={handleLoginSuccess} />}
+          element={
+            currentUser ? (
+              <Navigate
+                to={currentUser.role === 'admin' ? '/admin' : '/customer'}
+                replace
+              />
+            ) : (
+              <LoginPage onLoginSuccess={handleLoginSuccess} />
+            )
+          }
         />
 
-        {/* CUSTOMER DASHBOARD */}
         <Route
           path="/customer"
           element={
-            currentUser?.role === 'customer' || !currentUser ? (
-              <CustomerDashboard onLogout={handleLogout} />
+            currentUser?.role === 'customer' ? (
+              <CustomerDashboard
+                currentUser={currentUser}
+                onLogout={handleLogout}
+              />
             ) : (
-              <Navigate to="/admin" replace />
+              <Navigate
+                to={currentUser ? '/admin' : '/login'}
+                replace
+              />
             )
           }
         />
 
-        {/* EMPLOYEE / ADMIN DASHBOARD */}
         <Route
           path="/admin"
           element={
-            currentUser?.role === 'admin' || !currentUser ? (
-              <AdminDashboard onLogout={handleLogout} />
+            currentUser?.role === 'admin' ? (
+              <AdminDashboard
+                currentUser={currentUser}
+                onLogout={handleLogout}
+              />
             ) : (
-              <Navigate to="/customer" replace />
+              <Navigate
+                to={currentUser ? '/customer' : '/login'}
+                replace
+              />
             )
           }
         />
 
-        {/* CATCH-ALL REDIRECT */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

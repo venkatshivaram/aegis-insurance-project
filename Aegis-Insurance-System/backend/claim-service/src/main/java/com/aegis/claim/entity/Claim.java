@@ -14,6 +14,8 @@ import java.time.LocalDateTime;
     @Index(name = "idx_claim_customer_id", columnList = "customer_id"),
     @Index(name = "idx_claim_policy_id", columnList = "policy_id"),
     @Index(name = "idx_claim_status", columnList = "status"),
+    @Index(name = "idx_claim_priority", columnList = "priority"),
+    @Index(name = "idx_claim_sla_due_date", columnList = "sla_due_date"),
     @Index(name = "idx_claim_number", columnList = "claim_number")
 })
 public class Claim {
@@ -67,6 +69,9 @@ public class Claim {
     @Column(name = "submission_date")
     private LocalDate submissionDate;
 
+    @Column(name = "sla_due_date")
+    private LocalDate slaDueDate;
+
     @Column(name = "resolution_date")
     private LocalDate resolutionDate;
 
@@ -87,7 +92,7 @@ public class Claim {
                  ClaimPriority priority, Long customerId, Long policyId, String policyNumber,
                  BigDecimal claimedAmount, BigDecimal approvedAmount, String description,
                  String stage, String rejectionReason, LocalDate incidentDate,
-                 LocalDate submissionDate, LocalDate resolutionDate,
+                 LocalDate submissionDate, LocalDate slaDueDate, LocalDate resolutionDate,
                  LocalDateTime createdAt, LocalDateTime updatedAt) {
         this.id = id;
         this.claimNumber = claimNumber;
@@ -104,6 +109,7 @@ public class Claim {
         this.rejectionReason = rejectionReason;
         this.incidentDate = incidentDate;
         this.submissionDate = submissionDate;
+        this.slaDueDate = slaDueDate;
         this.resolutionDate = resolutionDate;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
@@ -126,8 +132,11 @@ public class Claim {
         if (this.submissionDate == null) {
             this.submissionDate = LocalDate.now();
         }
+        if (this.slaDueDate == null) {
+            this.slaDueDate = this.priority.calculateDueDate(this.submissionDate);
+        }
         if (this.stage == null) {
-            this.stage = "Initial Review";
+            this.stage = this.priority.getInitialStage();
         }
     }
 
@@ -185,6 +194,9 @@ public class Claim {
     public LocalDate getSubmissionDate() { return submissionDate; }
     public void setSubmissionDate(LocalDate submissionDate) { this.submissionDate = submissionDate; }
 
+    public LocalDate getSlaDueDate() { return slaDueDate; }
+    public void setSlaDueDate(LocalDate slaDueDate) { this.slaDueDate = slaDueDate; }
+
     public LocalDate getResolutionDate() { return resolutionDate; }
     public void setResolutionDate(LocalDate resolutionDate) { this.resolutionDate = resolutionDate; }
 
@@ -218,6 +230,7 @@ public class Claim {
         private String rejectionReason;
         private LocalDate incidentDate;
         private LocalDate submissionDate;
+        private LocalDate slaDueDate;
         private LocalDate resolutionDate;
         private LocalDateTime createdAt;
         private LocalDateTime updatedAt;
@@ -237,6 +250,7 @@ public class Claim {
         public Builder rejectionReason(String rejectionReason) { this.rejectionReason = rejectionReason; return this; }
         public Builder incidentDate(LocalDate incidentDate) { this.incidentDate = incidentDate; return this; }
         public Builder submissionDate(LocalDate submissionDate) { this.submissionDate = submissionDate; return this; }
+        public Builder slaDueDate(LocalDate slaDueDate) { this.slaDueDate = slaDueDate; return this; }
         public Builder resolutionDate(LocalDate resolutionDate) { this.resolutionDate = resolutionDate; return this; }
         public Builder createdAt(LocalDateTime createdAt) { this.createdAt = createdAt; return this; }
         public Builder updatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; return this; }
@@ -244,8 +258,8 @@ public class Claim {
         public Claim build() {
             return new Claim(id, claimNumber, category, status, priority, customerId,
                     policyId, policyNumber, claimedAmount, approvedAmount, description,
-                    stage, rejectionReason, incidentDate, submissionDate, resolutionDate,
-                    createdAt, updatedAt);
+                    stage, rejectionReason, incidentDate, submissionDate, slaDueDate,
+                    resolutionDate, createdAt, updatedAt);
         }
     }
 }

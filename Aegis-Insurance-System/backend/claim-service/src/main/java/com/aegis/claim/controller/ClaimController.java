@@ -139,6 +139,17 @@ public class ClaimController {
     }
 
     /**
+     * GET /api/claims/queue
+     * Retrieve claims ordered by user urgency (URGENT -> HIGH -> NORMAL -> LOW),
+     * then earliest SLA due date and oldest submission (FIFO within same priority).
+     */
+    @GetMapping("/queue")
+    public ResponseEntity<List<ClaimResponse>> getPrioritizedClaimsQueue(
+            @RequestParam(required = false) ClaimStatus status) {
+        return ResponseEntity.ok(claimService.getPrioritizedClaims(status));
+    }
+
+    /**
      * GET /api/claims/{id}/status/stream
      * Server-Sent Events (SSE) endpoint to stream real-time claim status updates.
      */
@@ -191,6 +202,17 @@ public class ClaimController {
             @PathVariable Long id,
             @Valid @RequestBody ClaimStatusUpdateRequest request) {
         return ResponseEntity.ok(claimService.updateClaimStatus(id, request));
+    }
+
+    /**
+     * PATCH /api/claims/{id}/priority
+     * Update or escalate a claim's urgency priority and recalculate its SLA due date.
+     */
+    @PatchMapping("/{id}/priority")
+    public ResponseEntity<ClaimResponse> updateClaimPriority(
+            @PathVariable Long id,
+            @Valid @RequestBody ClaimPriorityUpdateRequest request) {
+        return ResponseEntity.ok(claimService.updateClaimPriority(id, request));
     }
 
     /**

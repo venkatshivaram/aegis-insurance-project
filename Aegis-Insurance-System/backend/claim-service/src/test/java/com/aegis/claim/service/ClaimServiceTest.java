@@ -122,4 +122,64 @@ public class ClaimServiceTest {
         assertNotNull(response);
         verify(claimRepository).save(any(Claim.class));
     }
+
+    @Test
+    void submitClaim_UrgentPriority_SetsSlaDueDateAndTriageStage() {
+        sampleRequest.setPriority(ClaimPriority.URGENT);
+        when(claimRepository.existsByClaimNumber(any())).thenReturn(false);
+        when(claimRepository.save(any(Claim.class))).thenAnswer(inv -> {
+            Claim c = inv.getArgument(0);
+            c.setId(2L);
+            return c;
+        });
+
+        ClaimResponse response = claimService.submitClaim(sampleRequest);
+
+        assertNotNull(response);
+        assertEquals(ClaimPriority.URGENT, response.getPriority());
+        assertEquals("Urgent Triage Queue", response.getStage());
+        assertEquals(LocalDate.now().plusDays(1), response.getSlaDueDate());
+    }
+
+    @Test
+    void getPrioritizedClaims_OrdersByUrgencyRankThenDueDate() {
+        Claim lowClaim = Claim.builder()
+                .id(1L).claimNumber("CLM-LOW").priority(ClaimPriority.LOW)
+                .status(ClaimStatus.SUBMITTED).slaDueDate(LocalDate.now().plusDays(14)).build();
+        Claim urgentClaim = Claim.builder()
+                .id(2L).claimNumber("CLM-URGENT").priority(ClaimPriority.URGENT)
+                .status(ClaimStatus.SUBMITTED).slaDueDate(LocalDate.now().plusDays(1)).build();
+        Claim highClaim = Claim.builder()
+                .id(3L).claimNumber("CLM-HIGH").priority(ClaimPriority.HIGH)
+                .status(ClaimStatus.SUBMITTED).slaDueDate(LocalDate.now().plusDays(3)).build();
+        Claim normalClaim = Claim.builder()
+                .id(4L).claimNumber("CLM-NORMAL").priority(ClaimPriority.NORMAL)
+                .status(ClaimStatus.SUBMITTED).slaDueDate(LocalDate.now().plusDays(7)).build();
+
+        when(claimRepository.findPrioritizedQueue(ClaimStatus.SUBMITTED))
+                .thenReturn(List.of(urgentClaim, highClaim, normalClaim, lowClaim));
+
+        List<ClaimResponse> queue = claimService.getPrioritizedClaims(ClaimStatus.SUBMITTED);
+
+        assertEquals(4, queue.size());
+        assertEquals(ClaimPriority.URGENT, queue.get(0).getPriority());
+        assertEquals(ClaimPriority.HIGH, queue.get(1).getPriority());
+        assertEquals(ClaimPriority.NORMAL, queue.get(2).getPriority());
+        assertEquals(ClaimPriority.LOW, queue.get(3).getPriority());
+    }
+
+    @Test
+    void updateClaimPriority_EscalatesAndRecalculatesSla() {
+        when(claimRepository.findById(1L)).thenReturn(Optional.of(sampleClaim));
+        when(claimRepository.save(any(Claim.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ClaimPriorityUpdateRequest priorityReq = new ClaimPriorityUpdateRequest();
+        priorityReq.setPriority(ClaimPriority.URGENT);
+
+        ClaimResponse response = claimService.updateClaimPriority(1L, priorityReq);
+
+        assertEquals(ClaimPriority.URGENT, response.getPriority());
+        assertEquals("Urgent Triage Queue", response.getStage());
+        assertEquals(sampleClaim.getSubmissionDate().plusDays(1), response.getSlaDueDate());
+    }
 }

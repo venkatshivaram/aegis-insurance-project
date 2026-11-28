@@ -14,6 +14,8 @@ import java.time.LocalDateTime;
     @Index(name = "idx_approval_customer_id", columnList = "customer_id"),
     @Index(name = "idx_approval_claim_id", columnList = "claim_id"),
     @Index(name = "idx_approval_status", columnList = "status"),
+    @Index(name = "idx_approval_priority", columnList = "priority"),
+    @Index(name = "idx_approval_due_date", columnList = "due_date"),
     @Index(name = "idx_approval_number", columnList = "approval_number")
 })
 public class Approval {

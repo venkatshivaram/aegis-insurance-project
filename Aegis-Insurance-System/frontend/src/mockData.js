@@ -57,6 +57,7 @@ export const MOCK_CUSTOMERS = {
         amount: '$3,450.00',
         submittedDate: '2026-08-18',
         status: 'Pending',
+        priority: 'High',
         category: 'Outpatient Surgery & Diagnostics',
         details: 'Endoscopic evaluation and related outpatient diagnostics at Springfield General.',
         stage: 'Underwriter Review'
